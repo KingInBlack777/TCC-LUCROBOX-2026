@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>LUCROBOX - Lucro ou Prejuízo</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.2/html2pdf.bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="Lucrobox.css">
+</head>
+<body>
+
+<header>
+  <img src="LUCROBOX.png" alt="Logo LUCROBOX" class="logo">
+</header>
+
+<div class="container">
+  <div class="menu">
+    <button onclick="showSection('cadastro')">1 - Cadastrar Produto</button>
+    <button onclick="mostrarTabela()">2 - Mostrar Tabela de Produtos</button>
+    <button onclick="compararProdutos()">3 - Comparar Produtos</button>
+    <div id="resultado_comparar" class="mensagem-resultado hidden"></div>
+
+    <button onclick="calcularLucroGeral()">4 - Calcular Lucro Total</button>
+    <div id="resultado_lucro_total" class="mensagem-resultado hidden"></div>
+
+    <button onclick="showSection('calcularMargem')">5 - Calcular Preço com Margem</button>
+    <button onclick="showSection('lucroReal')">6 - Calcular Lucro Real</button>
+    <button onclick="gerarGrafico()">7 - Gerar Gráfico de Lucro/Prejuízo</button>
+    <button id="botao_resetar" onclick="resetarProdutos()">Resetar Produtos</button>
+  </div>
+
+  <div class="propaganda">
+    <h3>Publicidade</h3>
+    <a href="https://www.seuanuncioaqui.com" target="_blank">
+      <img src="https://via.placeholder.com/200x150.png?text=Seu+Anúncio+AQUI" alt="Publicidade">
+    </a>
+    <p>Seu anúncio aqui</p>
+  </div>
+</div>
+
+<div id="cadastro" class="section hidden">
+  <h2>Cadastrar Produto</h2>
+  <label>Nome:</label>
+  <input type="text" id="nome_produto">
+  <label>Quantidade por lote:</label>
+  <input type="number" id="qtd_lote">
+  <label>Preço do lote (use ponto):</label>
+  <input type="number" id="preco_lote" step="0.01">
+  <label>Venda por unidade ou lote?</label>
+  <select id="venda_tipo">
+    <option value="U">Unidade (U)</option>
+    <option value="L">Lote (L)</option>
+  </select>
+  <label>Preço de venda:</label>
+  <input type="number" id="preco_venda" step="0.01">
+  <button onclick="cadastrarProduto()">Cadastrar</button>
+  <button onclick="voltarMenu()">Voltar ao Menu</button>
+  <div id="mensagem_cadastro"></div>
+</div>
+
+<div id="tabela_produtos" class="section hidden">
+  <h2>Tabela de Produtos</h2>
+  <div id="produtos_table"></div>
+  <button id="botao_pdf" class="hidden" onclick="gerarPDF()">Salvar Tabela como PDF</button>
+  <button id="botao_excel" class="hidden" onclick="gerarExcel()">Salvar Tabela como Excel</button>
+  <button onclick="voltarMenu()">Voltar ao Menu</button>
+</div>
+
+<div id="calcularMargem" class="section hidden">
+  <h2>Calcular Preço com Margem</h2>
+  <label>Nome do Produto:</label>
+  <input type="text" id="nome_margem">
+  <label>Margem desejada (%):</label>
+  <input type="number" id="margem_desejada">
+  <button onclick="calcularPrecoComMargemPHP()">Calcular</button>
+  <button onclick="voltarMenu()">Voltar ao Menu</button>
+  <div id="resultado_margem"></div>
+</div>
+
+<div id="lucroReal" class="section hidden">
+  <h2>Calcular Lucro Real</h2>
+  <label>Despesas fixas (salários, aluguel, etc):</label>
+  <input type="number" id="despesas_fixas">
+  <button onclick="calcularLucroRealPHP()">Calcular</button>
+  <button onclick="voltarMenu()">Voltar ao Menu</button>
+  <div id="resultado_real"></div>
+</div>
+
+<div id="grafico" class="hidden">
+  <h2>Gráfico de Lucro/Prejuízo</h2>
+  <canvas id="graficoLucro"></canvas>
+  <button onclick="voltarMenu()">Voltar ao Menu</button>
+</div>
+
+<script>
+const API_URL = 'api.php';
+let produtos = [];
+let carregando = false;
+
+async function apiFetch(action, options = {}) {
+  const response = await fetch(`${API_URL}?action=${action}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  });
+  const data = await response.json().catch(() => ({ success: false, error: 'Resposta inválida do servidor.' }));
+  if (!response.ok || !data.success) throw new Error(data.error || 'Erro na comunicação com o servidor.');
+  return data;
+}
+
+async function carregarProdutos() {
+  try {
+    const data = await apiFetch('list');
+    produtos = data.produtos.map(p => ({
+      ...p,
+      id: Number(p.id),
+      qtd: Number(p.qtd),
+      precoLote: Number(p.precoLote),
+      precoVenda: Number(p.precoVenda),
+      precoUnitario: Number(p.precoUnitario),
+      lucroUnitario: Number(p.lucroUnitario),
+      lucroTotal: Number(p.lucroTotal)
+    }));
+  } catch (e) {
+    console.error(e);
+    alert('Não foi possível carregar os dados do banco. Verifique se o servidor está ativo.');
+  }
+}
+
+function showSection(id) {
+  document.querySelectorAll('.section, #grafico').forEach(div => div.classList.add('hidden'));
+  document.getElementById(id).classList.remove('hidden');
+  const msg = document.getElementById('mensagem_cadastro');
+  if (msg) msg.innerHTML = '';
+}
+
+function voltarMenu() {
+  document.querySelectorAll('.section, #grafico').forEach(div => div.classList.add('hidden'));
+}
+
+async function cadastrarProduto() {
+  if (carregando) return;
+  const nome = document.getElementById('nome_produto').value.trim();
+  const qtd = parseInt(document.getElementById('qtd_lote').value);
+  const precoLote = parseFloat(document.getElementById('preco_lote').value);
+  const vendaTipo = document.getElementById('venda_tipo').value;
+  const precoVenda = parseFloat(document.getElementById('preco_venda').value);
+
+  if (!nome || !qtd || !precoLote || !precoVenda) {
+    alert('Preencha todos os campos!');
+    return;
+  }
+
+  carregando = true;
+  try {
+    const data = await apiFetch('create', {
+      method: 'POST',
+      body: JSON.stringify({ nome, qtd, precoLote, vendaTipo, precoVenda })
+    });
+    const p = data.produto;
+    p.id = Number(p.id); 
+    p.qtd = Number(p.qtd);
+    p.precoLote = Number(p.precoLote); 
+    p.precoVenda = Number(p.precoVenda);
+    p.precoUnitario = Number(p.precoUnitario); 
+    p.lucroUnitario = Number(p.lucroUnitario); 
+    p.lucroTotal = Number(p.lucroTotal);
+    produtos.push(p);
+
+    const statusClass = p.status === 'Lucro' ? 'lucro' : 'prejuizo';
+    document.getElementById('mensagem_cadastro').innerHTML = `
+      <p class="success">Produto cadastrado no banco de dados com sucesso!</p>
+      <p>Status: <span class="${statusClass}">${p.status}</span></p>
+      <p>Lucro/Prejuízo unitário: <span class="${statusClass}">R$ ${p.lucroUnitario.toFixed(2)}</span></p>
+      <p>Lucro/Prejuízo total: <span class="${statusClass}">R$ ${p.lucroTotal.toFixed(2)}</span></p>
+    `;
+
+    document.getElementById('nome_produto').value = '';
+    document.getElementById('qtd_lote').value = '';
+    document.getElementById('preco_lote').value = '';
+    document.getElementById('preco_venda').value = '';
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    carregando = false;
+  }
+}
+
+async function mostrarTabela() {
+  await carregarProdutos();
+  if (produtos.length === 0) {
+    alert('Nenhum produto cadastrado!');
+    return;
+  }
+
+  showSection('tabela_produtos');
+  let html = `<table id="tabela_para_pdf_excel"><thead><tr><th>#</th><th>Nome</th><th>Qtd</th><th>Lote (R$)</th><th>Venda (R$)</th><th>Status</th><th>Lucro Unit. (R$)</th><th>Lucro Total (R$)</th></tr></thead><tbody>`;
+
+  produtos.forEach((p, index) => {
+    html += `<tr><td>${index + 1}</td><td>${escapeHtml(p.nome)}</td><td>${p.qtd}</td><td>${p.precoLote.toFixed(2)}</td><td>${p.precoVenda.toFixed(2)}</td><td>${p.status}</td><td>${p.lucroUnitario.toFixed(2)}</td><td>${p.lucroTotal.toFixed(2)}</td></tr>`;
+  });
+
+  html += `</tbody></table>`;
+  document.getElementById('produtos_table').innerHTML = html;
+  document.getElementById('botao_pdf').classList.remove('hidden');
+  document.getElementById('botao_excel').classList.remove('hidden');
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+}
+
+function gerarPDF() {
+  const tabela = document.getElementById('tabela_para_pdf_excel');
+  html2pdf().from(tabela).save('TabelaProdutos.pdf');
+}
+
+function gerarExcel() {
+  const tabela = document.getElementById('tabela_para_pdf_excel').outerHTML;
+  const blob = new Blob([tabela], { type: 'application/vnd.ms-excel' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'TabelaProdutos.xls'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function compararProdutos() {
+  await carregarProdutos();
+  if (produtos.length < 2) { alert('Cadastre pelo menos dois produtos!'); return; }
+  const melhor = produtos.reduce((a, b) => a.lucroTotal > b.lucroTotal ? a : b);
+  document.getElementById('resultado_comparar').innerHTML =
+    `Produto mais lucrativo: <strong>${escapeHtml(melhor.nome)}</strong> com lucro total de <strong>R$ ${melhor.lucroTotal.toFixed(2)}</strong>.`;
+  document.getElementById('resultado_comparar').classList.remove('hidden');
+}
+
+async function calcularLucroGeral() {
+  await carregarProdutos();
+  const total = produtos.reduce((soma, p) => soma + p.lucroTotal, 0);
+  document.getElementById('resultado_lucro_total').innerHTML =
+    `Lucro total acumulado: <strong>R$ ${total.toFixed(2)}</strong>.`;
+  document.getElementById('resultado_lucro_total').classList.remove('hidden');
+}
+
+async function calcularPrecoComMargemPHP() {
+  const nome = document.getElementById('nome_margem').value.trim();
+  const margem = parseFloat(document.getElementById('margem_desejada').value);
+
+  if (!nome || isNaN(margem)) {
+    document.getElementById('resultado_margem').innerHTML = '<p class="error">Preencha todos os campos corretamente!</p>';
+    return;
+  }
+
+  try {
+    const data = await apiFetch(`calcularMargem&nome=${encodeURIComponent(nome)}&margem=${margem}`);
+    document.getElementById('resultado_margem').innerHTML = `<p>Preço de venda sugerido: R$ ${data.novoPreco.toFixed(2)}</p>`;
+  } catch (e) {
+    document.getElementById('resultado_margem').innerHTML = `<p class="error">${e.message}</p>`;
+  }
+}
+
+async function calcularLucroRealPHP() {
+  const despesas = parseFloat(document.getElementById('despesas_fixas').value) || 0;
+
+  try {
+    const data = await apiFetch(`calcularLucroReal&despesas=${despesas}`);
+    document.getElementById('resultado_real').innerHTML = `<p>Lucro real após despesas: R$ ${data.lucroReal.toFixed(2)}</p>`;
+  } catch (e) {
+    document.getElementById('resultado_real').innerHTML = `<p class="error">${e.message}</p>`;
+  }
+}
+
+async function gerarGrafico() {
+  await carregarProdutos();
+  if (produtos.length === 0) { alert('Nenhum produto cadastrado!'); return; }
+  showSection('grafico');
+
+  const ctx = document.getElementById('graficoLucro').getContext('2d');
+  if (window.graficoInstance) window.graficoInstance.destroy();
+
+  window.graficoInstance = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: produtos.map(p => p.nome),
+      datasets: [{
+        label: 'Lucro/Prejuízo (R$)',
+        data: produtos.map(p => p.lucroTotal),
+        backgroundColor: produtos.map(p => p.lucroTotal >= 0 ? 'green' : 'red')
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false }, title: { display: true, text: 'Lucro ou Prejuízo por Produto' } },
+      scales: { y: { beginAtZero: true } }
+    }
+  });
+}
+
+async function resetarProdutos() {
+  if (!confirm('Tem certeza que deseja apagar todos os produtos do banco de dados?')) return;
+  try {
+    await apiFetch('reset', { method: 'DELETE' });
+    produtos = [];
+    alert('Produtos resetados com sucesso!');
+    voltarMenu();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+carregarProdutos();
+</script>
+
+</body>
+</html>
